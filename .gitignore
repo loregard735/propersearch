@@ -1,0 +1,5 @@
+dist/
+*.xpi
+*.zip
+.web-extension-id
+web-ext-artifacts/

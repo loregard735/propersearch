@@ -1,0 +1,36 @@
+{
+  "manifest_version": 2,
+  "name": "ProperSearch",
+  "version": "1.0.0",
+  "description": "Oculta resultados de busca que não contêm TODAS as palavras-chave e completa a lista com as próximas páginas. Mercado Livre, Amazon, AliExpress e qualquer site (seletor de elementos).",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+  "permissions": ["activeTab", "storage"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_action": {
+    "default_icon": "icons/icon.svg",
+    "default_title": "ProperSearch – filtrar resultados (Ctrl+Shift+U)"
+  },
+  "commands": {
+    "_execute_browser_action": {
+      "suggested_key": { "default": "Ctrl+Shift+U" },
+      "description": "Abrir/fechar o filtro de resultados"
+    },
+    "pick-item": {
+      "description": "Ensinar o site: selecionar um anúncio"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "propersearch@loregard735",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}
