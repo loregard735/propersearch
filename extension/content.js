@@ -13,7 +13,7 @@
   // title:     selector (inside item) of the text to match; falls back to the whole card
   // next:      selector of the "next page" link
   // pageParam: URL query param to increment when no next link exists
-  // mode:      fetch (static HTML) | iframe (JS-rendered) | auto (fetch, then iframe)
+  // mode:      fetch (static HTML) | iframe (JS-rendered) | tab (background tab) | auto (fetch → iframe → tab)
   // query:     selector of the site's search box (to prefill keywords)
   const BUILTIN = [
     {
@@ -73,6 +73,9 @@
     loading: false,
     filling: false,
     exhausted: false,
+    endReason: '', // nolink | last | empty
+    method: (() => { try { return sessionStorage.getItem('ps:method') || ''; } catch (e) { return ''; } })(), // what worked on this site
+    pageUrl: location.href,
     baseline: 0,
     seen: new Set(),
     extra: null,
@@ -228,22 +231,73 @@
     ensureObservers();
     updateStatus();
     try { sessionStorage.setItem('ps:kw:' + detectSearchQuery(), S.query); } catch (e) {}
+    saveState();
+  }
+
+  // ───────────────────────── Persist across page changes ─────────────────────────
+  // sessionStorage is per tab + origin, so it survives manual page changes on the same site;
+  // background.js re-injects this script after each navigation while the filter/panel is on.
+  function saveState() {
+    try {
+      sessionStorage.setItem('ps:state', JSON.stringify({ query: S.query, active: S.active, panelOpen: S.panelOpen, search: detectSearchQuery() }));
+    } catch (e) {}
+    try { api.runtime.sendMessage({ type: 'ps-state', host: HOST, active: S.active, panelOpen: S.panelOpen }); } catch (e) {}
+  }
+
+  async function restore() {
+    await ready;
+    let st = null;
+    try { st = JSON.parse(sessionStorage.getItem('ps:state') || 'null'); } catch (e) {}
+    if (!st || (!st.active && !st.panelOpen)) return;
+    if (S.restoredUrl === location.href) return;
+    S.restoredUrl = location.href;
+    // Only on result pages: wait a bit for JS-rendered lists
+    for (let i = 0; i < 20 && !getItems().length; i++) await sleep(250);
+    if (!getItems().length) return;
+    if (st.active && st.query && !S.active && (!st.search || st.search === detectSearchQuery())) {
+      S.query = st.query;
+      apply();
+      autoFill();
+    }
+    if (st.panelOpen && !S.panelOpen) openPanel(false);
+  }
+
+  // Sites that change page without reloading (pushState): start the paging over
+  function checkUrlChange() {
+    const noHash = (u) => u.split('#')[0];
+    if (noHash(location.href) === noHash(S.pageUrl)) return;
+    S.pageUrl = location.href;
+    if (S.extra) { S.extra.remove(); S.extra = null; }
+    S.visited = new Set([location.href]);
+    S.seen = new Set();
+    S.pagesLoaded = 0;
+    S.error = '';
+    resetPaging();
+    if (S.active) { apply(); if (S.committed) autoFill(); }
   }
 
   // ───────────────────────── Next page discovery ─────────────────────────
   const NEXT_TEXT = /^(pr[oó]xim[ao]|seguinte|siguiente|next|suivant|weiter)\b|^[›»>→]$/i;
 
   function findNextUrl(doc, baseUrl) {
+    const noHash = (u) => u.split('#')[0];
+    // Empty/"#"/javascript: hrefs (Mercado Livre's "Seguinte" is <a href="">, driven by JS) and links
+    // back to the same page are not real next links.
     const resolve = (h) => {
-      if (!h || /^\s*(#|javascript:)/i.test(h)) return null;
-      try { return new URL(h, baseUrl).href; } catch (e) { return null; }
+      if (!h || !h.trim() || /^\s*(#|javascript:)/i.test(h)) return null;
+      try {
+        const u = new URL(h, baseUrl).href;
+        return noHash(u) === noHash(baseUrl) ? null : u;
+      } catch (e) { return null; }
     };
     const fromEl = (el) => {
       if (!el || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled')) return null;
       const a = el.closest('a[href]') || el.querySelector('a[href]');
       return a ? resolve(a.getAttribute('href')) : null;
     };
+    S.nextGuess = false;
     const viaLink = (u) => { S.sawNextLink = true; return u; };
+    const guess = (u) => { S.nextGuess = true; return u; };
     for (const el of qsa(S.cfg.next, doc)) { const u = fromEl(el); if (u) return viaLink(u); }
     const rel = qs('link[rel="next"][href], a[rel~="next"][href]', doc);
     if (rel) { const u = resolve(rel.getAttribute('href')); if (u) return viaLink(u); }
@@ -264,18 +318,39 @@
       const u = new URL(baseUrl);
       const cur = parseInt(u.searchParams.get(param), 10) || 1;
       u.searchParams.set(param, String(cur + 1));
-      return u.href;
+      return S.cfg.pageParam ? u.href : guess(u.href);
     }
+    if (!S.sawNextLink) { const u = mlNextUrl(baseUrl); if (u) return guess(u); }
     return null;
+  }
+
+  // Mercado Livre paginates by offset in the path: /termo_Desde_49_NoIndex_True
+  function mlNextUrl(baseUrl) {
+    if (!/(^|\.)mercado(livre|libre)\./.test(location.hostname)) return null;
+    const u = new URL(baseUrl);
+    u.hash = '';
+    const segs = u.pathname.split('/');
+    let last = segs.pop() || segs.pop() || '';
+    if (!last || last.startsWith('_') && !/_Desde_/.test(last)) return null;
+    const step = S.pageSize || S.baseline || 48;
+    S.pageSize = step;
+    const m = last.match(/_Desde_(\d+)/);
+    if (m) last = last.replace(m[0], '_Desde_' + (parseInt(m[1], 10) + step));
+    else if (/_NoIndex_True/.test(last)) last = last.replace('_NoIndex_True', '_Desde_' + (step + 1) + '_NoIndex_True');
+    else last += '_Desde_' + (step + 1) + '_NoIndex_True';
+    segs.push(last);
+    u.pathname = segs.join('/');
+    return u.href;
   }
 
   // ───────────────────────── Loading pages ─────────────────────────
   function pageFetch(url) {
     // In Firefox, content.fetch makes the request as the page (cookies, same origin).
+    const opts ={ credentials: 'include', headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' } };
     try {
-      if (typeof content !== 'undefined' && content && content.fetch) return content.fetch(url, { credentials: 'include' });
+      if (typeof content !== 'undefined' && content && content.fetch) return content.fetch(url, opts);
     } catch (e) { /* fall through */ }
-    return fetch(url, { credentials: 'include' });
+    return fetch(url, opts);
   }
 
   async function fetchDoc(url) {
@@ -283,6 +358,12 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const html = await res.text();
     return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  async function loadViaTab(url) {
+    const r = await api.runtime.sendMessage({ type: 'ps-load-tab', url, item: S.cfg.item });
+    if (!r || r.error) throw new Error((r && r.error) || 'falha ao abrir aba');
+    return new DOMParser().parseFromString(r.html, 'text/html');
   }
 
   async function loadViaIframe(url) {
@@ -348,30 +429,57 @@
     return box;
   }
 
+  function end(reason) { S.exhausted = true; S.endReason = reason; }
+
   async function loadNext() {
     if (S.loading || S.exhausted || !S.cfg.item) return 0;
-    if (S.nextUrl === undefined) S.nextUrl = findNextUrl(document, location.href);
+    if (S.nextUrl === undefined || (S.nextUrl === null && !S.pagesLoaded)) S.nextUrl = findNextUrl(document, location.href);
     const url = S.nextUrl;
-    if (!url || S.visited.has(url)) { S.exhausted = true; updateStatus(); return 0; }
+    if (!url) {
+      if (S.pagesLoaded) end('last');
+      else S.endReason = 'nolink'; // pagination may still render: try again next time
+      updateStatus();
+      return 0;
+    }
+    S.endReason = '';
+    if (S.visited.has(url)) { end('last'); updateStatus(); return 0; }
     S.loading = true; S.error = '';
     updateStatus();
     let dispose = null;
     try {
       let doc = null, found = [];
+      const errors = [];
       const mode = S.cfg.mode || 'auto';
-      if (mode !== 'iframe') {
-        doc = await fetchDoc(url);
-        found = getItems(doc).filter((el) => !isPending(el));
-      }
-      if (!found.length && mode !== 'fetch') {
-        const r = await loadViaIframe(url);
-        doc = r.doc; dispose = r.dispose;
-        found = getItems(doc).filter((el) => !isPending(el));
+      const methods = mode === 'auto' ? ['fetch', 'iframe', 'tab'] : [mode];
+      // try first whatever already worked on this page
+      if (S.method && methods.includes(S.method)) methods.sort((a, b) => (b === S.method) - (a === S.method));
+      for (const m of methods) {
+        try {
+          if (m === 'fetch') doc = await fetchDoc(url);
+          else if (m === 'iframe') { const r = await loadViaIframe(url); doc = r.doc; dispose = r.dispose; }
+          else doc = await loadViaTab(url);
+          found = getItems(doc).filter((el) => !isPending(el));
+        } catch (e) {
+          errors.push(m + ': ' + (e && e.message || e));
+          found = [];
+        }
+        if (found.length) {
+          S.method = m;
+          try { sessionStorage.setItem('ps:method', m); } catch (e) {}
+          break;
+        }
+        if (dispose) { dispose(); dispose = null; }
       }
       S.visited.add(url);
       S.lastUrl = url;
-      S.nextUrl = found.length ? findNextUrl(doc, url) : null;
-      if (!found.length) { S.exhausted = true; return 0; }
+      if (!found.length) {
+        // The link exists, but the page came back without results (verification/login page, blocked…)
+        if (S.nextGuess && S.pagesLoaded) { end('last'); return 0; } // guessed URL past the last page
+        end('empty');
+        S.error = 'a página seguinte abriu sem anúncios' + (errors.length ? ' (' + errors.join('; ') + ')' : ' – o site pode ter pedido verificação/login');
+        return 0;
+      }
+      S.nextUrl = findNextUrl(doc, url);
       const box = ensureExtraContainer();
       if (!box) throw new Error('não encontrei onde inserir os resultados');
       const pageNo = S.pagesLoaded + 2;
@@ -388,7 +496,7 @@
         added++;
       }
       S.pagesLoaded++;
-      if (!added) S.exhausted = true; // site is repeating the last page
+      if (!added) end('last'); // site is repeating the last page
       return added;
     } catch (e) {
       S.error = String(e && e.message || e);
@@ -430,7 +538,7 @@
       mo = new MutationObserver((muts) => {
         if (muts.every((m) => isOurs(m.target))) return;
         clearTimeout(moTimer);
-        moTimer = setTimeout(() => { evaluateAll(); updateStatus(); }, 250);
+        moTimer = setTimeout(() => { checkUrlChange(); evaluateAll(); updateStatus(); }, 250);
       });
       mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     }
@@ -672,7 +780,7 @@
 
     ui.f = {};
     const field = (k, label, ph) => { ui.f[k] = h('input', { type: 'text', placeholder: ph || '' }); return [h('span', { class: 'muted' }, label), ui.f[k]]; };
-    ui.f.mode = h('select', {}, h('option', { value: 'auto' }, 'auto (fetch → iframe)'), h('option', { value: 'fetch' }, 'fetch (HTML estático)'), h('option', { value: 'iframe' }, 'iframe (sites com JS)'));
+    ui.f.mode = h('select', {}, h('option', { value: 'auto' }, 'auto (fetch → iframe → aba)'), h('option', { value: 'fetch' }, 'fetch (HTML estático)'), h('option', { value: 'iframe' }, 'iframe (sites com JS)'), h('option', { value: 'tab' }, 'aba em segundo plano'));
 
     const panel = h('div', { class: 'panel' },
       h('div', { class: 'hd' }, h('b', {}, 'ProperSearch'), ui.chip, h('button', { class: 'x', title: 'Fechar (Esc) – o filtro continua ativo', onclick: closePanel }, '×')),
@@ -754,6 +862,7 @@
     S.nextUrl = undefined;
     S.sawNextLink = false;
     S.exhausted = false;
+    S.endReason = '';
     S.baseline = 0;
   }
 
@@ -783,8 +892,8 @@
       ui.status.append(h('div', {}, `${c.total} anúncios na página. Digite as palavras e tecle Enter.`));
     }
     if (S.loading) ui.status.append(h('div', {}, `⏳ Carregando página ${S.pagesLoaded + 2}…`));
-    else if (S.exhausted && S.pagesLoaded) ui.status.append(h('div', { class: 'muted' }, 'Não há mais páginas.'));
-    else if (S.exhausted) ui.status.append(h('div', { class: 'muted' }, 'Não encontrei link de próxima página.'));
+    else if (S.endReason === 'last') ui.status.append(h('div', { class: 'muted' }, 'Não há mais páginas.'));
+    else if (S.endReason === 'nolink') ui.status.append(h('div', { class: 'muted' }, 'Não encontrei link de próxima página. Ensine o botão em "3. Próxima página".'));
     if (S.error) ui.status.append(h('div', { class: 'err' }, 'Erro: ' + S.error));
     ui.more.disabled = S.loading || S.exhausted || !S.cfg.item;
 
@@ -792,7 +901,7 @@
     ui.pill.hidden = S.panelOpen || !S.active;
   }
 
-  function openPanel() {
+  function openPanel(focus = true) {
     if (!host) buildUI();
     S.panelOpen = true;
     ui.panel.hidden = false;
@@ -804,7 +913,8 @@
       ui.input.value = S.query || v || q;
     }
     updateStatus();
-    setTimeout(() => { ui.input.focus(); ui.input.select(); }, 0);
+    saveState();
+    if (focus) setTimeout(() => { ui.input.focus(); ui.input.select(); }, 0);
   }
 
   function closePanel() {
@@ -812,6 +922,7 @@
     S.panelOpen = false;
     ui.panel.hidden = true;
     updateStatus();
+    saveState();
   }
 
   function togglePanel() { (S.panelOpen ? closePanel : openPanel)(); }
@@ -896,7 +1007,8 @@
       P.sel = buildNextSelector(el);
       const a = el.closest('a[href]') || el.querySelector('a[href]');
       placeHl(el);
-      tip([a ? 'Link: ' + a.getAttribute('href').slice(0, 80) : 'Sem link (botão JS) – usarei o parâmetro "page" da URL', h('br'), h('code', {}, P.sel)]);
+      const href = a ? (a.getAttribute('href') || '').trim() : '';
+      tip([href && !/^(#|javascript:)/i.test(href) ? 'Link: ' + href.slice(0, 80) : 'Botão sem link (JS) – vou calcular o endereço da próxima página', h('br'), h('code', {}, P.sel)]);
     }
   }
 
@@ -937,7 +1049,7 @@
       const a = el.closest('a[href]') || el.querySelector('a[href]');
       if (a) await saveLearned({ next: sel });
       else await saveLearned({ next: '', pageParam: S.cfg.pageParam || 'page' });
-      S.nextUrl = undefined; S.exhausted = false;
+      S.nextUrl = undefined; S.exhausted = false; S.endReason = ''; S.error = '';
     }
     openPanel();
     apply();
@@ -950,6 +1062,7 @@
       ready.then(async () => { if (!S.panelOpen && !S.active) await loadConfig(); togglePanel(); });
       return Promise.resolve(true);
     }
+    if (msg.type === 'ps-restore') { restore(); return Promise.resolve(true); }
     if (msg.type === 'ps-pick') { ready.then(() => { openPanel(); startPicker(msg.kind || 'item'); }); return Promise.resolve(true); }
   });
 

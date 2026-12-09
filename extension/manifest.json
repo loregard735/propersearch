@@ -1,15 +1,61 @@
 {
   "manifest_version": 2,
   "name": "ProperSearch",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Oculta resultados de busca que não contêm TODAS as palavras-chave e completa a lista com as próximas páginas. Mercado Livre, Amazon, AliExpress e qualquer site (seletor de elementos).",
   "icons": {
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
   },
-  "permissions": ["activeTab", "storage"],
+  "permissions": [
+    "activeTab",
+    "storage",
+    "*://*.mercadolivre.com.br/*",
+    "*://*.mercadolibre.com.ar/*",
+    "*://*.mercadolibre.com.mx/*",
+    "*://*.mercadolibre.cl/*",
+    "*://*.mercadolibre.com.co/*",
+    "*://*.mercadolibre.com.uy/*",
+    "*://*.mercadolibre.com.pe/*",
+    "*://*.mercadolibre.com.ve/*",
+    "*://*.mercadolibre.com.ec/*",
+    "*://*.mercadolibre.com.bo/*",
+    "*://*.mercadolibre.com.py/*",
+    "*://*.mercadolibre.com.do/*",
+    "*://*.mercadolibre.co.cr/*",
+    "*://*.mercadolibre.com.gt/*",
+    "*://*.mercadolibre.com.hn/*",
+    "*://*.mercadolibre.com.ni/*",
+    "*://*.mercadolibre.com.pa/*",
+    "*://*.mercadolibre.com.sv/*",
+    "*://*.amazon.com/*",
+    "*://*.amazon.com.br/*",
+    "*://*.amazon.ca/*",
+    "*://*.amazon.com.mx/*",
+    "*://*.amazon.co.uk/*",
+    "*://*.amazon.de/*",
+    "*://*.amazon.fr/*",
+    "*://*.amazon.it/*",
+    "*://*.amazon.es/*",
+    "*://*.amazon.nl/*",
+    "*://*.amazon.se/*",
+    "*://*.amazon.pl/*",
+    "*://*.amazon.com.tr/*",
+    "*://*.amazon.ae/*",
+    "*://*.amazon.sa/*",
+    "*://*.amazon.in/*",
+    "*://*.amazon.co.jp/*",
+    "*://*.amazon.com.au/*",
+    "*://*.amazon.sg/*",
+    "*://*.amazon.com.be/*",
+    "*://*.aliexpress.com/*",
+    "*://*.aliexpress.us/*",
+    "*://*.aliexpress.ru/*"
+  ],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
   "browser_action": {
     "default_icon": "icons/icon.svg",
@@ -17,7 +63,9 @@
   },
   "commands": {
     "_execute_browser_action": {
-      "suggested_key": { "default": "Ctrl+Shift+U" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+U"
+      },
       "description": "Abrir/fechar o filtro de resultados"
     },
     "pick-item": {
@@ -29,8 +77,13 @@
       "id": "propersearch@loregard735",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     }
-  }
+  },
+  "optional_permissions": [
+    "<all_urls>"
+  ]
 }

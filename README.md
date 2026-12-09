@@ -45,13 +45,14 @@ Já vêm configurados: **Mercado Livre**, **Amazon** (todos os domínios) e **Al
 A configuração fica salva por domínio. Em **Seletores (avançado)** dá para editar os seletores CSS, o parâmetro de página e o modo de carregamento:
 - `fetch`: baixa o HTML da próxima página (rápido, para sites com HTML estático: Mercado Livre e Amazon)
 - `iframe`: abre a próxima página num iframe invisível e rola por ela (sites montados por JavaScript: AliExpress)
-- `auto`: tenta `fetch` e, se não achar anúncios, usa `iframe`
+- `tab`: abre a próxima página numa aba em segundo plano, lê os anúncios e fecha a aba (sites que bloqueiam `fetch`/iframe, como o Mercado Livre pedindo verificação)
+- `auto`: tenta `fetch`, depois `iframe`, depois `tab`; lembra o método que funcionou no site
 
 Também dá para ensinar um site que já vem configurado: a configuração aprendida tem prioridade.
 
 ## Privacidade
 
-Usa só as permissões `activeTab` e `storage`. O script roda apenas na aba em que você clicou no ícone ou usou o atalho. Nada é enviado a terceiros, e as páginas extras são carregadas do próprio site.
+Permissões: `activeTab` e `storage`, mais acesso aos sites embutidos (Mercado Livre, Amazon, AliExpress) para reaplicar o filtro quando você troca de página. Nos sites ensinados por você, o Firefox pede essa permissão uma vez (opcional). O script só entra numa aba depois que você clica no ícone ou usa o atalho. Nada é enviado a terceiros, e as páginas extras são carregadas do próprio site.
 
 ## Desenvolvimento
 

@@ -22,7 +22,7 @@ Sites prontos: Mercado Livre, Amazon (todos os países) e AliExpress.
 
 Qualquer outro site: use "Ensinar este site", clique num anúncio (e, se quiser, no título e no botão "próxima página"). O ProperSearch aprende o que deve filtrar naquele domínio.
 
-Privacidade: só roda na aba em que você ativa a extensão (permissão activeTab). Não coleta nem envia dados. As páginas extras são carregadas do próprio site, e as configurações ficam salvas localmente.
+Privacidade: só roda na aba em que você ativa a extensão. O acesso aos sites suportados serve só para manter o filtro ativo quando você troca de página. Não coleta nem envia dados. As páginas extras são carregadas do próprio site, e as configurações ficam salvas localmente.
 
 Código aberto: https://github.com/loregard735/propersearch
 
@@ -47,6 +47,7 @@ Não é necessária (não coleta dados). Se o formulário pedir, use:
 ## Notas para o revisor (em inglês)
 ProperSearch hides search-result cards that don't contain all user-supplied keywords and appends results from the following pages.
 - Injected on demand only (activeTab + tabs.executeScript) when the user clicks the toolbar button or presses the shortcut. No content scripts are registered.
+- Host permissions for the built-in sites (and optional per-site permission for sites the user teaches) are used only to re-inject the script into the same tab after the user changes page while the filter is active, and to read results from a background tab that the extension opens and closes itself.
 - Next pages are fetched from the same origin as the current tab (fetch + DOMParser) or, for JS-rendered sites such as AliExpress, loaded in an invisible same-origin iframe. Result nodes are imported with <script>/<iframe>/<noscript> removed. No remote code is executed.
 - No data collection and no external servers. storage.local holds per-domain CSS selectors and UI preferences.
 - The source is not minified or bundled. Test steps: open https://www.amazon.com/s?k=elegoo+centauri+carbon+2+combo, click the toolbar button, press Enter.
